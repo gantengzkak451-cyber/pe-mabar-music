@@ -41,6 +41,8 @@ if (missingEnv.length > 0) {
 }
 
 const lavalinkPort = Number(process.env.LAVALINK_PORT);
+console.log("LAVALINK HOST:", process.env.LAVALINK_HOST);
+console.log("LAVALINK PORT:", lavalinkPort);
 
 if (!Number.isInteger(lavalinkPort) || lavalinkPort < 1 || lavalinkPort > 65535) {
   console.error("LAVALINK_PORT tidak valid!");
