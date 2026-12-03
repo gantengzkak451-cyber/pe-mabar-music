@@ -15,6 +15,42 @@ const {
 
 const { LavalinkManager } = require("lavalink-client");
 
+// =====================================
+// ENVIRONMENT CHECK
+// =====================================
+
+const requiredEnv = [
+  "DISCORD_TOKEN",
+  "CLIENT_ID",
+  "GUILD_ID",
+  "LAVALINK_HOST",
+  "LAVALINK_PORT",
+  "LAVALINK_PASSWORD"
+];
+
+const missingEnv = requiredEnv.filter(
+  key => !process.env[key]
+);
+
+if (missingEnv.length > 0) {
+  console.error(
+    "ENVIRONMENT BELUM LENGKAP:",
+    missingEnv.join(", ")
+  );
+  process.exit(1);
+}
+
+const lavalinkPort = Number(process.env.LAVALINK_PORT);
+
+if (!Number.isInteger(lavalinkPort) || lavalinkPort < 1 || lavalinkPort > 65535) {
+  console.error("LAVALINK_PORT tidak valid!");
+  process.exit(1);
+}
+
+// =====================================
+// DISCORD CLIENT
+// =====================================
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -23,25 +59,15 @@ const client = new Client({
 });
 
 // =====================================
-// CEK ENV
-// =====================================
-
-if (
-  !process.env.DISCORD_TOKEN ||
-  !process.env.LAVALINK_PASSWORD ||
-  !process.env.CLIENT_ID ||
-  !process.env.GUILD_ID
-) {
-  console.error("ERROR: Ada variabel .env yang belum diisi!");
-  process.exit(1);
-}
-
-// =====================================
-// NOW PLAYING STORAGE
+// STORAGE
 // =====================================
 
 const nowPlayingMessages = new Map();
 const nowPlayingTimers = new Map();
+
+// =====================================
+// TIME FORMAT
+// =====================================
 
 function formatTime(ms) {
   const seconds = Math.floor(Math.max(0, ms) / 1000);
@@ -67,6 +93,10 @@ function makeProgressBar(position, duration) {
   );
 }
 
+// =====================================
+// NOW PLAYING EMBED
+// =====================================
+
 function createNowPlayingEmbed(player, track) {
   const info = track?.info || {};
 
@@ -76,9 +106,8 @@ function createNowPlayingEmbed(player, track) {
   const position = player.position || 0;
   const isStream = info.isStream === true;
 
-  const uri = info.uri;
-  const description = uri
-    ? `🎵 [${title}](${uri})`
+  const description = info.uri
+    ? `🎵 [${title}](${info.uri})`
     : `🎵 **${title}**`;
 
   const embed = new EmbedBuilder()
@@ -111,7 +140,9 @@ function createNowPlayingEmbed(player, track) {
     embed.addFields({
       name: "🔵 PROGRESS",
       value:
-        `\`${formatTime(position)}\` ${makeProgressBar(position, duration)} \`${formatTime(duration)}\``
+        `\`${formatTime(position)}\` ` +
+        `${makeProgressBar(position, duration)} ` +
+        `\`${formatTime(duration)}\``
     });
   }
 
@@ -127,6 +158,10 @@ function createNowPlayingEmbed(player, track) {
 
   return embed;
 }
+
+// =====================================
+// MUSIC BUTTONS
+// =====================================
 
 function createMusicButtons() {
   return new ActionRowBuilder().addComponents(
@@ -156,12 +191,31 @@ function createMusicButtons() {
   );
 }
 
+// =====================================
+// CLEAR NOW PLAYING TIMER
+// =====================================
+
+function clearNowPlayingTimer(guildId) {
+  const timer = nowPlayingTimers.get(guildId);
+
+  if (timer) {
+    clearInterval(timer);
+    nowPlayingTimers.delete(guildId);
+  }
+}
+
+// =====================================
+// UPDATE NOW PLAYING
+// =====================================
+
 async function updateNowPlaying(player, track) {
   try {
-    const channel = await client.channels.fetch(player.textChannelId);
+    const channel = await client.channels.fetch(
+      player.textChannelId
+    );
 
     if (!channel || !channel.isTextBased()) {
-      console.log("NOW PLAYING: Text channel tidak ditemukan.");
+      console.log("NOW PLAYING: Channel tidak ditemukan.");
       return;
     }
 
@@ -190,14 +244,8 @@ async function updateNowPlaying(player, track) {
       nowPlayingMessages.set(player.guildId, message);
     }
 
-    // Hentikan timer lama agar tidak menumpuk.
-    const oldTimer = nowPlayingTimers.get(player.guildId);
+    clearNowPlayingTimer(player.guildId);
 
-    if (oldTimer) {
-      clearInterval(oldTimer);
-    }
-
-    // Perbarui progress setiap 15 detik.
     const timer = setInterval(async () => {
       try {
         const savedMessage = nowPlayingMessages.get(player.guildId);
@@ -215,30 +263,20 @@ async function updateNowPlaying(player, track) {
 
     nowPlayingTimers.set(player.guildId, timer);
 
-    console.log("NOW PLAYING berhasil diperbarui:", track.info.title);
+    console.log("NOW PLAYING diperbarui:", track.info.title);
+
   } catch (error) {
     console.error("NOW PLAYING ERROR:", error);
   }
 }
 
-function clearNowPlayingTimer(guildId) {
-  const timer = nowPlayingTimers.get(guildId);
-
-  if (timer) {
-    clearInterval(timer);
-    nowPlayingTimers.delete(guildId);
-  }
-}
-
 // =====================================
-// AUTOPLAY FUNCTION
+// AUTOPLAY
 // =====================================
 
 async function autoPlayFunction(player, lastPlayedTrack) {
   try {
-    if (player.getData("autoplay") !== true) {
-      return;
-    }
+    if (player.getData("autoplay") !== true) return;
 
     const identifier = lastPlayedTrack?.info?.identifier;
 
@@ -270,13 +308,14 @@ async function autoPlayFunction(player, lastPlayedTrack) {
         `AUTOPLAY: ${nextTracks.length} lagu ditambahkan.`
       );
     }
+
   } catch (error) {
     console.error("AUTOPLAY ERROR:", error);
   }
 }
 
 // =====================================
-// SLASH COMMAND
+// SLASH COMMANDS
 // =====================================
 
 const commands = [
@@ -284,7 +323,8 @@ const commands = [
     .setName("play")
     .setDescription("Putar lagu dari YouTube")
     .addStringOption(option =>
-      option.setName("lagu")
+      option
+        .setName("lagu")
         .setDescription("Judul lagu atau link YouTube")
         .setRequired(true)
     ),
@@ -313,7 +353,8 @@ const commands = [
     .setName("volume")
     .setDescription("Atur volume")
     .addIntegerOption(option =>
-      option.setName("angka")
+      option
+        .setName("angka")
         .setDescription("Volume 1 sampai 100")
         .setMinValue(1)
         .setMaxValue(100)
@@ -328,7 +369,8 @@ const commands = [
     .setName("loop")
     .setDescription("Atur mode pengulangan lagu")
     .addStringOption(option =>
-      option.setName("mode")
+      option
+        .setName("mode")
         .setDescription("Pilih mode loop")
         .setRequired(true)
         .addChoices(
@@ -342,29 +384,34 @@ const commands = [
     .setName("autoplay")
     .setDescription("Aktifkan atau matikan autoplay")
     .addBooleanOption(option =>
-      option.setName("status")
+      option
+        .setName("status")
         .setDescription("True untuk aktif, False untuk mati")
         .setRequired(true)
     )
 ].map(command => command.toJSON());
 
 // =====================================
-// LAVALINK
+// LAVALINK MANAGER
 // =====================================
 
 client.lavalink = new LavalinkManager({
   nodes: [
     {
       id: "PE-MABAR",
-      host: "127.0.0.1",
-      port: 2333,
-      authorization: process.env.LAVALINK_PASSWORD
+      host: process.env.LAVALINK_HOST,
+      port: lavalinkPort,
+      authorization: process.env.LAVALINK_PASSWORD,
+      secure: false
     }
   ],
 
   sendToShard: (guildId, payload) => {
     const guild = client.guilds.cache.get(guildId);
-    if (guild) guild.shard.send(payload);
+
+    if (guild) {
+      guild.shard.send(payload);
+    }
   },
 
   client: {
@@ -394,7 +441,7 @@ client.lavalink = new LavalinkManager({
 });
 
 // =====================================
-// EVENT LAVALINK
+// LAVALINK EVENTS
 // =====================================
 
 client.lavalink.nodeManager.on("connect", node => {
@@ -435,12 +482,13 @@ client.lavalink.on("playerDisconnect", (player, channelId) => {
 
 client.lavalink.on("playerDestroy", (player, reason) => {
   console.log("PLAYER DIHAPUS:", player.guildId, reason);
+
   clearNowPlayingTimer(player.guildId);
   nowPlayingMessages.delete(player.guildId);
 });
 
 // =====================================
-// RAW DISCORD EVENT
+// DISCORD RAW EVENT
 // =====================================
 
 client.on("raw", data => {
@@ -454,6 +502,16 @@ client.on("raw", data => {
 client.once("ready", async () => {
   console.log(`Bot online: ${client.user.tag}`);
 
+  console.log(
+    "LAVALINK HOST:",
+    process.env.LAVALINK_HOST
+  );
+
+  console.log(
+    "LAVALINK PORT:",
+    process.env.LAVALINK_PORT
+  );
+
   try {
     await client.lavalink.init({
       id: client.user.id,
@@ -461,6 +519,7 @@ client.once("ready", async () => {
     });
 
     console.log("Lavalink sedang dihubungkan...");
+
   } catch (error) {
     console.error("GAGAL INIT LAVALINK:", error);
   }
@@ -478,20 +537,19 @@ client.once("ready", async () => {
     );
 
     console.log("Semua slash command berhasil didaftarkan!");
+
   } catch (error) {
     console.error("GAGAL DAFTAR COMMAND:", error);
   }
 });
 
 // =====================================
-// INTERACTION
+// INTERACTION HANDLER
 // =====================================
 
 client.on("interactionCreate", async interaction => {
 
-  // ---------------------------------
-  // TOMBOL NOW PLAYING
-  // ---------------------------------
+  // BUTTON CONTROLS
 
   if (interaction.isButton()) {
     if (!interaction.customId.startsWith("pmb_")) return;
@@ -573,9 +631,7 @@ client.on("interactionCreate", async interaction => {
 
   try {
 
-    // ---------------------------------
     // PLAY
-    // ---------------------------------
 
     if (name === "play") {
       await interaction.deferReply();
@@ -605,6 +661,7 @@ client.on("interactionCreate", async interaction => {
         });
 
         player.setData("autoplay", false);
+
       } else if (player.voiceChannelId !== voice.id) {
         return interaction.editReply(
           "Bot sedang digunakan di voice channel lain!"
@@ -615,7 +672,7 @@ client.on("interactionCreate", async interaction => {
 
       await player.connect();
 
-      console.log("Mencari lagu YouTube:", query);
+      console.log("Mencari lagu:", query);
 
       const result = await player.search(
         { query },
@@ -624,7 +681,7 @@ client.on("interactionCreate", async interaction => {
 
       if (!result?.tracks?.length) {
         return interaction.editReply(
-          "Lagu tidak ditemukan atau YouTube gagal menyediakan audio."
+          "Lagu tidak ditemukan atau sumber audio gagal menyediakan lagu."
         );
       }
 
@@ -655,9 +712,7 @@ client.on("interactionCreate", async interaction => {
       );
     }
 
-    // ---------------------------------
-    // CARI PLAYER
-    // ---------------------------------
+    // FIND PLAYER
 
     const player = client.lavalink.getPlayer(
       interaction.guildId
@@ -670,36 +725,28 @@ client.on("interactionCreate", async interaction => {
       });
     }
 
-    // ---------------------------------
     // PAUSE
-    // ---------------------------------
 
     if (name === "pause") {
       await player.pause();
       return interaction.reply("⏸️ Musik dijeda!");
     }
 
-    // ---------------------------------
     // RESUME
-    // ---------------------------------
 
     if (name === "resume") {
       await player.resume();
       return interaction.reply("▶️ Musik dilanjutkan!");
     }
 
-    // ---------------------------------
     // SKIP
-    // ---------------------------------
 
     if (name === "skip") {
       await player.skip();
       return interaction.reply("⏭️ Lagu dilewati!");
     }
 
-    // ---------------------------------
     // STOP
-    // ---------------------------------
 
     if (name === "stop") {
       await player.stopPlaying();
@@ -709,9 +756,7 @@ client.on("interactionCreate", async interaction => {
       );
     }
 
-    // ---------------------------------
     // VOLUME
-    // ---------------------------------
 
     if (name === "volume") {
       const volume = interaction.options.getInteger("angka");
@@ -723,9 +768,7 @@ client.on("interactionCreate", async interaction => {
       );
     }
 
-    // ---------------------------------
     // QUEUE
-    // ---------------------------------
 
     if (name === "queue") {
       const current = player.queue.current;
@@ -747,6 +790,7 @@ client.on("interactionCreate", async interaction => {
         if (tracks.length > 10) {
           message += `\nDan ${tracks.length - 10} lagu lainnya...`;
         }
+
       } else {
         message += "Antrean berikutnya kosong.";
       }
@@ -754,9 +798,7 @@ client.on("interactionCreate", async interaction => {
       return interaction.reply(message);
     }
 
-    // ---------------------------------
     // LEAVE
-    // ---------------------------------
 
     if (name === "leave") {
       await player.destroy();
@@ -766,9 +808,7 @@ client.on("interactionCreate", async interaction => {
       );
     }
 
-    // ---------------------------------
     // LOOP
-    // ---------------------------------
 
     if (name === "loop") {
       const mode = interaction.options.getString("mode");
@@ -786,9 +826,7 @@ client.on("interactionCreate", async interaction => {
       );
     }
 
-    // ---------------------------------
     // AUTOPLAY
-    // ---------------------------------
 
     if (name === "autoplay") {
       const status = interaction.options.getBoolean("status");
@@ -806,7 +844,7 @@ client.on("interactionCreate", async interaction => {
     console.error("KESALAHAN PERINTAH:", error);
 
     const message =
-      "Gagal menjalankan perintah. Periksa terminal bot dan Lavalink.";
+      "Gagal menjalankan perintah. Periksa log bot dan Lavalink.";
 
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply(message).catch(() => {});
