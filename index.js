@@ -1,4 +1,3 @@
-
 require("dotenv").config();
 
 const {
@@ -28,26 +27,26 @@ const requiredEnv = [
   "LAVALINK_PASSWORD"
 ];
 
-const missingEnv = requiredEnv.filter(
-  key => !process.env[key]
-);
+const missingEnv = requiredEnv.filter(key => !process.env[key]);
 
 if (missingEnv.length > 0) {
-  console.error(
-    "ENVIRONMENT BELUM LENGKAP:",
-    missingEnv.join(", ")
-  );
+  console.error("ENVIRONMENT BELUM LENGKAP:", missingEnv.join(", "));
   process.exit(1);
 }
 
 const lavalinkPort = Number(process.env.LAVALINK_PORT);
-console.log("LAVALINK HOST:", process.env.LAVALINK_HOST);
-console.log("LAVALINK PORT:", lavalinkPort);
 
-if (!Number.isInteger(lavalinkPort) || lavalinkPort < 1 || lavalinkPort > 65535) {
+if (
+  !Number.isInteger(lavalinkPort) ||
+  lavalinkPort < 1 ||
+  lavalinkPort > 65535
+) {
   console.error("LAVALINK_PORT tidak valid!");
   process.exit(1);
 }
+
+console.log("LAVALINK HOST:", process.env.LAVALINK_HOST);
+console.log("LAVALINK PORT:", lavalinkPort);
 
 // =====================================
 // DISCORD CLIENT
@@ -58,6 +57,10 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildVoiceStates
   ]
+});
+
+client.on("error", error => {
+  console.error("DISCORD CLIENT ERROR:", error);
 });
 
 // =====================================
@@ -212,9 +215,7 @@ function clearNowPlayingTimer(guildId) {
 
 async function updateNowPlaying(player, track) {
   try {
-    const channel = await client.channels.fetch(
-      player.textChannelId
-    );
+    const channel = await client.channels.fetch(player.textChannelId);
 
     if (!channel || !channel.isTextBased()) {
       console.log("NOW PLAYING: Channel tidak ditemukan.");
@@ -265,8 +266,7 @@ async function updateNowPlaying(player, track) {
 
     nowPlayingTimers.set(player.guildId, timer);
 
-    console.log("NOW PLAYING diperbarui:", track.info.title);
-
+    console.log("NOW PLAYING diperbarui:", track?.info?.title || "Unknown");
   } catch (error) {
     console.error("NOW PLAYING ERROR:", error);
   }
@@ -306,11 +306,8 @@ async function autoPlayFunction(player, lastPlayedTrack) {
     if (nextTracks.length > 0) {
       await player.queue.add(nextTracks);
 
-      console.log(
-        `AUTOPLAY: ${nextTracks.length} lagu ditambahkan.`
-      );
+      console.log(`AUTOPLAY: ${nextTracks.length} lagu ditambahkan.`);
     }
-
   } catch (error) {
     console.error("AUTOPLAY ERROR:", error);
   }
@@ -443,8 +440,26 @@ client.lavalink = new LavalinkManager({
 });
 
 // =====================================
-// LAVALINK EVENTS
+// LAVALINK ERROR HANDLING & EVENTS
 // =====================================
+
+client.lavalink.on("error", (node, error, payload) => {
+  console.error(
+    "LAVALINK MANAGER ERROR:",
+    node?.id || "UNKNOWN",
+    error?.message || error,
+    payload || ""
+  );
+});
+
+client.lavalink.nodeManager.on("error", (node, error, payload) => {
+  console.error(
+    "LAVALINK NODE ERROR:",
+    node?.id || "UNKNOWN",
+    error?.message || error,
+    payload || ""
+  );
+});
 
 client.lavalink.nodeManager.on("connect", node => {
   console.log("LAVALINK TERHUBUNG:", node.id);
@@ -452,10 +467,6 @@ client.lavalink.nodeManager.on("connect", node => {
 
 client.lavalink.nodeManager.on("disconnect", (node, reason) => {
   console.log("LAVALINK TERPUTUS:", node.id, reason);
-});
-
-client.lavalink.nodeManager.on("error", (node, error) => {
-  console.error("ERROR NODE:", node.id, error);
 });
 
 client.lavalink.on("trackStart", async (player, track) => {
@@ -501,18 +512,11 @@ client.on("raw", data => {
 // BOT READY
 // =====================================
 
-client.once("ready", async () => {
+client.once("clientReady", async () => {
   console.log(`Bot online: ${client.user.tag}`);
 
-  console.log(
-    "LAVALINK HOST:",
-    process.env.LAVALINK_HOST
-  );
-
-  console.log(
-    "LAVALINK PORT:",
-    process.env.LAVALINK_PORT
-  );
+  console.log("LAVALINK HOST:", process.env.LAVALINK_HOST);
+  console.log("LAVALINK PORT:", process.env.LAVALINK_PORT);
 
   try {
     await client.lavalink.init({
@@ -521,7 +525,6 @@ client.once("ready", async () => {
     });
 
     console.log("Lavalink sedang dihubungkan...");
-
   } catch (error) {
     console.error("GAGAL INIT LAVALINK:", error);
   }
@@ -539,7 +542,6 @@ client.once("ready", async () => {
     );
 
     console.log("Semua slash command berhasil didaftarkan!");
-
   } catch (error) {
     console.error("GAGAL DAFTAR COMMAND:", error);
   }
@@ -551,15 +553,15 @@ client.once("ready", async () => {
 
 client.on("interactionCreate", async interaction => {
 
+  // ===================================
   // BUTTON CONTROLS
+  // ===================================
 
   if (interaction.isButton()) {
     if (!interaction.customId.startsWith("pmb_")) return;
 
     try {
-      const player = client.lavalink.getPlayer(
-        interaction.guildId
-      );
+      const player = client.lavalink.getPlayer(interaction.guildId);
 
       if (!player) {
         return interaction.reply({
@@ -612,11 +614,10 @@ client.on("interactionCreate", async interaction => {
           ephemeral: true
         });
       }
-
     } catch (error) {
       console.error("TOMBOL MUSIC ERROR:", error);
 
-      if (!interaction.replied) {
+      if (!interaction.replied && !interaction.deferred) {
         await interaction.reply({
           content: "Tombol gagal dijalankan. Coba lagi ya!",
           ephemeral: true
@@ -633,7 +634,9 @@ client.on("interactionCreate", async interaction => {
 
   try {
 
+    // =================================
     // PLAY
+    // =================================
 
     if (name === "play") {
       await interaction.deferReply();
@@ -641,16 +644,12 @@ client.on("interactionCreate", async interaction => {
       const voice = interaction.member.voice.channel;
 
       if (!voice) {
-        return interaction.editReply(
-          "Masuk voice channel dulu ya!"
-        );
+        return interaction.editReply("Masuk voice channel dulu ya!");
       }
 
       const query = interaction.options.getString("lagu");
 
-      let player = client.lavalink.getPlayer(
-        interaction.guildId
-      );
+      let player = client.lavalink.getPlayer(interaction.guildId);
 
       if (!player) {
         player = await client.lavalink.createPlayer({
@@ -663,7 +662,6 @@ client.on("interactionCreate", async interaction => {
         });
 
         player.setData("autoplay", false);
-
       } else if (player.voiceChannelId !== voice.id) {
         return interaction.editReply(
           "Bot sedang digunakan di voice channel lain!"
@@ -714,11 +712,11 @@ client.on("interactionCreate", async interaction => {
       );
     }
 
+    // =================================
     // FIND PLAYER
+    // =================================
 
-    const player = client.lavalink.getPlayer(
-      interaction.guildId
-    );
+    const player = client.lavalink.getPlayer(interaction.guildId);
 
     if (!player) {
       return interaction.reply({
@@ -727,28 +725,36 @@ client.on("interactionCreate", async interaction => {
       });
     }
 
+    // =================================
     // PAUSE
+    // =================================
 
     if (name === "pause") {
       await player.pause();
       return interaction.reply("⏸️ Musik dijeda!");
     }
 
+    // =================================
     // RESUME
+    // =================================
 
     if (name === "resume") {
       await player.resume();
       return interaction.reply("▶️ Musik dilanjutkan!");
     }
 
+    // =================================
     // SKIP
+    // =================================
 
     if (name === "skip") {
       await player.skip();
       return interaction.reply("⏭️ Lagu dilewati!");
     }
 
+    // =================================
     // STOP
+    // =================================
 
     if (name === "stop") {
       await player.stopPlaying();
@@ -758,19 +764,21 @@ client.on("interactionCreate", async interaction => {
       );
     }
 
+    // =================================
     // VOLUME
+    // =================================
 
     if (name === "volume") {
       const volume = interaction.options.getInteger("angka");
 
       await player.setVolume(volume);
 
-      return interaction.reply(
-        `🔊 Volume diatur ke ${volume}%`
-      );
+      return interaction.reply(`🔊 Volume diatur ke ${volume}%`);
     }
 
+    // =================================
     // QUEUE
+    // =================================
 
     if (name === "queue") {
       const current = player.queue.current;
@@ -784,23 +792,22 @@ client.on("interactionCreate", async interaction => {
         message += "**Antrean berikutnya:**\n";
 
         message += tracks.slice(0, 10)
-          .map((track, index) =>
-            `${index + 1}. ${track.info.title}`
-          )
+          .map((track, index) => `${index + 1}. ${track.info.title}`)
           .join("\n");
 
         if (tracks.length > 10) {
           message += `\nDan ${tracks.length - 10} lagu lainnya...`;
         }
-
       } else {
         message += "Antrean berikutnya kosong.";
       }
 
-      return interaction.reply(message);
+      return interaction.reply(message.slice(0, 1900));
     }
 
+    // =================================
     // LEAVE
+    // =================================
 
     if (name === "leave") {
       await player.destroy();
@@ -810,7 +817,9 @@ client.on("interactionCreate", async interaction => {
       );
     }
 
+    // =================================
     // LOOP
+    // =================================
 
     if (name === "loop") {
       const mode = interaction.options.getString("mode");
@@ -823,12 +832,12 @@ client.on("interactionCreate", async interaction => {
         queue: "Seluruh antrean akan diulang."
       };
 
-      return interaction.reply(
-        `🔁 ${messages[mode]}`
-      );
+      return interaction.reply(`🔁 ${messages[mode]}`);
     }
 
+    // =================================
     // AUTOPLAY
+    // =================================
 
     if (name === "autoplay") {
       const status = interaction.options.getBoolean("status");
@@ -863,4 +872,6 @@ client.on("interactionCreate", async interaction => {
 // LOGIN
 // =====================================
 
-client.login(process.env.DISCORD_TOKEN);
+client.login(process.env.DISCORD_TOKEN).catch(error => {
+  console.error("GAGAL LOGIN DISCORD:", error);
+});
