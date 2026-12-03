@@ -401,7 +401,7 @@ client.lavalink = new LavalinkManager({
       host: process.env.LAVALINK_HOST,
       port: lavalinkPort,
       authorization: process.env.LAVALINK_PASSWORD,
-      secure: false
+      secure: true
     }
   ],
 
