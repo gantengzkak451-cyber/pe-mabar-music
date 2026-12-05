@@ -28,11 +28,13 @@ const client = new Client({
 
 if (
   !process.env.DISCORD_TOKEN ||
+  !process.env.LAVALINK_HOST ||
+  !process.env.LAVALINK_PORT ||
   !process.env.LAVALINK_PASSWORD ||
   !process.env.CLIENT_ID ||
   !process.env.GUILD_ID
 ) {
-  console.error("ERROR: Ada variabel .env yang belum diisi!");
+  console.error("ERROR: Ada variabel ENV yang belum diisi!");
   process.exit(1);
 }
 
@@ -356,9 +358,10 @@ client.lavalink = new LavalinkManager({
   nodes: [
     {
       id: "PE-MABAR",
-      host: "127.0.0.1",
-      port: 2333,
-      authorization: process.env.LAVALINK_PASSWORD
+      host: process.env.LAVALINK_HOST,
+      port: Number(process.env.LAVALINK_PORT),
+      authorization: process.env.LAVALINK_PASSWORD,
+      secure: process.env.LAVALINK_SECURE === "true"
     }
   ],
 
