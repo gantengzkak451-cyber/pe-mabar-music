@@ -1,4 +1,3 @@
-
 require("dotenv").config();
 
 const {
@@ -18,7 +17,8 @@ const { LavalinkManager } = require("lavalink-client");
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildVoiceStates
+    GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.MessageContent
   ]
 });
 
@@ -192,14 +192,12 @@ async function updateNowPlaying(player, track) {
       nowPlayingMessages.set(player.guildId, message);
     }
 
-    // Hentikan timer lama agar tidak menumpuk.
     const oldTimer = nowPlayingTimers.get(player.guildId);
 
     if (oldTimer) {
       clearInterval(oldTimer);
     }
 
-    // Perbarui progress setiap 15 detik.
     const timer = setInterval(async () => {
       try {
         const savedMessage = nowPlayingMessages.get(player.guildId);
@@ -819,6 +817,542 @@ client.on("interactionCreate", async interaction => {
         ephemeral: true
       }).catch(() => {});
     }
+  }
+});
+
+// =====================================
+// PREFIX COMMAND: pm!
+// =====================================
+
+const PREFIX = "pm!";
+
+function getQueueTracks(player) {
+  return player?.queue?.tracks || [];
+}
+
+function formatQueue(player) {
+  const current = player.queue.current;
+  const tracks = getQueueTracks(player);
+
+  let output = current
+    ? `🎶 **Sedang diputar:** ${current.info?.title || "Lagu tidak diketahui"}\n\n`
+    : "Belum ada lagu yang sedang diputar.\n";
+
+  if (tracks.length) {
+    output += "**Antrean berikutnya:**\n";
+
+    output += tracks.slice(0, 10)
+      .map((track, index) =>
+        `${index + 1}. ${track.info?.title || "Lagu tidak diketahui"}`
+      )
+      .join("\n");
+
+    if (tracks.length > 10) {
+      output += `\nDan ${tracks.length - 10} lagu lainnya...`;
+    }
+  } else {
+    output += "Antrean berikutnya kosong.";
+  }
+
+  return output;
+}
+
+async function prefixPlay(message, query) {
+  const voice = message.member?.voice?.channel;
+
+  if (!voice) {
+    return message.reply("Masuk voice channel dulu ya!");
+  }
+
+  if (!query) {
+    return message.reply(
+      "Contoh: `pm!p Faded Alan Walker` atau `pm!p <link playlist YouTube>`"
+    );
+  }
+
+  let player = client.lavalink.getPlayer(message.guildId);
+
+  if (!player) {
+    player = await client.lavalink.createPlayer({
+      guildId: message.guildId,
+      voiceChannelId: voice.id,
+      textChannelId: message.channelId,
+      selfDeaf: false,
+      selfMute: false,
+      volume: 100
+    });
+
+    player.setData("autoplay", false);
+  } else if (player.voiceChannelId !== voice.id) {
+    return message.reply("Bot sedang digunakan di voice channel lain!");
+  }
+
+  await player.connect();
+
+  const result = await player.search(
+    { query },
+    message.author
+  );
+
+  if (!result?.tracks?.length) {
+    return message.reply(
+      "Lagu tidak ditemukan atau sumber audio gagal menyediakan lagu."
+    );
+  }
+
+  const isPlaylist =
+    result.loadType === "playlist" ||
+    Boolean(result.playlistInfo?.name) ||
+    /[?&]list=/.test(query);
+
+  const tracksToAdd = isPlaylist
+    ? result.tracks
+    : [result.tracks[0]];
+
+  await player.queue.add(tracksToAdd);
+
+  if (!player.playing) {
+    await player.play();
+  }
+
+  if (isPlaylist) {
+    return message.reply(
+      `🎵 Playlist **${result.playlistInfo?.name || "YouTube Playlist"}** ditambahkan!\n` +
+      `📀 Jumlah lagu: **${tracksToAdd.length}**`
+    );
+  }
+
+  return message.reply(
+    `🎵 Ditambahkan: **${tracksToAdd[0].info.title}**`
+  );
+}
+
+// =====================================
+// MESSAGE CREATE
+// =====================================
+
+client.on("messageCreate", async message => {
+  if (!message.guild || message.author.bot) return;
+
+  if (!message.content.toLowerCase().startsWith(PREFIX)) return;
+
+  const raw = message.content.slice(PREFIX.length).trim();
+
+  if (!raw) return;
+
+  const splitAt = raw.indexOf(" ");
+
+  const command = (
+    splitAt === -1
+      ? raw
+      : raw.slice(0, splitAt)
+  ).toLowerCase();
+
+  const args = splitAt === -1
+    ? ""
+    : raw.slice(splitAt + 1).trim();
+
+  try {
+
+    // ---------------------------------
+    // HELP
+    // ---------------------------------
+
+    if (["help", "h", "commands"].includes(command)) {
+      const help = new EmbedBuilder()
+        .setColor(0x168BFF)
+        .setTitle("🎧 PE MABAR MUSIC • PREFIX COMMANDS")
+        .setDescription(
+          "Gunakan prefix **pm!** untuk menjalankan perintah."
+        )
+        .addFields(
+          {
+            name: "🎵 Putar",
+            value:
+              "`pm!p <judul/link>`\n" +
+              "`pm!play <judul/link>`\n" +
+              "`pm!search <judul>`\n" +
+              "`pm!playlist <link>`\n" +
+              "`pm!album <link>`",
+            inline: false
+          },
+          {
+            name: "🎛️ Kontrol",
+            value:
+              "`pm!pause`\n" +
+              "`pm!resume`\n" +
+              "`pm!skip`\n" +
+              "`pm!stop`\n" +
+              "`pm!leave`\n" +
+              "`pm!volume <1-100>`",
+            inline: false
+          },
+          {
+            name: "📃 Antrean",
+            value:
+              "`pm!queue` / `pm!q`\n" +
+              "`pm!remove <nomor>`\n" +
+              "`pm!clear`\n" +
+              "`pm!shuffle`\n" +
+              "`pm!move <asal> <tujuan>`",
+            inline: false
+          },
+          {
+            name: "🔁 Pengaturan",
+            value:
+              "`pm!loop off/track/queue`\n" +
+              "`pm!autoplay on/off`",
+            inline: false
+          },
+          {
+            name: "ℹ️ Info",
+            value:
+              "`pm!np` / `pm!nowplaying`\n" +
+              "`pm!help`",
+            inline: false
+          }
+        )
+        .setFooter({
+          text: "PE MABAR MUSIC • BLUE EDITION"
+        });
+
+      return message.reply({
+        embeds: [help]
+      });
+    }
+
+    // ---------------------------------
+    // PLAY / PLAYLIST / ALBUM
+    // ---------------------------------
+
+    if (["p", "play", "playlist", "album"].includes(command)) {
+      return await prefixPlay(message, args);
+    }
+
+    // ---------------------------------
+    // SEARCH
+    // ---------------------------------
+
+    if (command === "search") {
+      if (!args) {
+        return message.reply(
+          "Contoh: `pm!search Faded Alan Walker`"
+        );
+      }
+
+      const player = client.lavalink.getPlayer(message.guildId);
+
+      if (!player) {
+        return message.reply(
+          "Mulai sesi musik dulu dengan `pm!p <judul lagu>`, lalu gunakan pencarian."
+        );
+      }
+
+      const result = await player.search(
+        { query: args },
+        message.author
+      );
+
+      if (!result?.tracks?.length) {
+        return message.reply("Lagu tidak ditemukan.");
+      }
+
+      const list = result.tracks.slice(0, 5)
+        .map((track, i) =>
+          `${i + 1}. **${track.info.title}**`
+        )
+        .join("\n");
+
+      return message.reply(
+        `🔎 **Hasil pencarian:**\n${list}\n\nUntuk memutar, gunakan \`pm!p <judul>\`.`
+      );
+    }
+
+    // ---------------------------------
+    // CARI PLAYER
+    // ---------------------------------
+
+    const player = client.lavalink.getPlayer(message.guildId);
+
+    if (!player) {
+      return message.reply(
+        "Belum ada sesi musik. Gunakan `pm!p <judul lagu>` dulu."
+      );
+    }
+
+    // ---------------------------------
+    // PAUSE
+    // ---------------------------------
+
+    if (command === "pause") {
+      await player.pause();
+      return message.reply("⏸️ Musik dijeda!");
+    }
+
+    // ---------------------------------
+    // RESUME
+    // ---------------------------------
+
+    if (command === "resume") {
+      await player.resume();
+      return message.reply("▶️ Musik dilanjutkan!");
+    }
+
+    // ---------------------------------
+    // SKIP
+    // ---------------------------------
+
+    if (command === "skip") {
+      await player.skip();
+      return message.reply("⏭️ Lagu dilewati!");
+    }
+
+    // ---------------------------------
+    // STOP
+    // ---------------------------------
+
+    if (command === "stop") {
+      await player.stopPlaying();
+
+      return message.reply(
+        "⏹️ Musik dihentikan dan antrean dikosongkan!"
+      );
+    }
+
+    // ---------------------------------
+    // LEAVE
+    // ---------------------------------
+
+    if (command === "leave") {
+      await player.destroy();
+
+      return message.reply(
+        "👋 Bot sudah keluar dari voice channel!"
+      );
+    }
+
+    // ---------------------------------
+    // VOLUME
+    // ---------------------------------
+
+    if (command === "volume" || command === "vol") {
+      const volume = Number(args);
+
+      if (
+        !Number.isInteger(volume) ||
+        volume < 1 ||
+        volume > 100
+      ) {
+        return message.reply(
+          "Masukkan volume 1–100. Contoh: `pm!volume 50`"
+        );
+      }
+
+      await player.setVolume(volume);
+
+      return message.reply(
+        `🔊 Volume diatur ke **${volume}%**`
+      );
+    }
+
+    // ---------------------------------
+    // QUEUE
+    // ---------------------------------
+
+    if (["queue", "q"].includes(command)) {
+      return message.reply(formatQueue(player));
+    }
+
+    // ---------------------------------
+    // NOW PLAYING
+    // ---------------------------------
+
+    if (["nowplaying", "np"].includes(command)) {
+      const track = player.queue.current;
+
+      if (!track) {
+        return message.reply(
+          "Tidak ada lagu yang sedang diputar."
+        );
+      }
+
+      return message.reply({
+        embeds: [
+          createNowPlayingEmbed(player, track)
+        ],
+        components: [
+          createMusicButtons()
+        ]
+      });
+    }
+
+    // ---------------------------------
+    // LOOP
+    // ---------------------------------
+
+    if (command === "loop") {
+      const mode = args.toLowerCase();
+
+      if (!["off", "track", "queue"].includes(mode)) {
+        return message.reply(
+          "Gunakan: `pm!loop off`, `pm!loop track`, atau `pm!loop queue`"
+        );
+      }
+
+      await player.setRepeatMode(mode);
+
+      const labels = {
+        off: "Loop dimatikan.",
+        track: "Lagu saat ini akan diulang.",
+        queue: "Seluruh antrean akan diulang."
+      };
+
+      return message.reply(
+        `🔁 ${labels[mode]}`
+      );
+    }
+
+    // ---------------------------------
+    // AUTOPLAY
+    // ---------------------------------
+
+    if (command === "autoplay") {
+      const status = args.toLowerCase();
+
+      if (!["on", "off"].includes(status)) {
+        return message.reply(
+          "Gunakan: `pm!autoplay on` atau `pm!autoplay off`"
+        );
+      }
+
+      const enabled = status === "on";
+
+      player.setData("autoplay", enabled);
+
+      return message.reply(
+        enabled
+          ? "🎧 Autoplay **AKTIF**!"
+          : "⏹️ Autoplay **DIMATIKAN**!"
+      );
+    }
+
+    // ---------------------------------
+    // REMOVE
+    // ---------------------------------
+
+    if (command === "remove") {
+      const index = Number(args) - 1;
+      const tracks = getQueueTracks(player);
+
+      if (
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= tracks.length
+      ) {
+        return message.reply(
+          "Nomor antrean tidak valid. Cek dengan `pm!queue`."
+        );
+      }
+
+      const removed = tracks.splice(index, 1)[0];
+
+      return message.reply(
+        `🗑️ Dihapus dari antrean: **${removed.info?.title || "Lagu"}**`
+      );
+    }
+
+    // ---------------------------------
+    // CLEAR QUEUE
+    // ---------------------------------
+
+    if (command === "clear") {
+      const tracks = getQueueTracks(player);
+      const count = tracks.length;
+
+      tracks.splice(0, tracks.length);
+
+      return message.reply(
+        `🧹 Antrean dibersihkan. **${count}** lagu dihapus.`
+      );
+    }
+
+    // ---------------------------------
+    // SHUFFLE
+    // ---------------------------------
+
+    if (command === "shuffle") {
+      const tracks = getQueueTracks(player);
+
+      if (tracks.length < 2) {
+        return message.reply(
+          "Antrean perlu minimal 2 lagu untuk diacak."
+        );
+      }
+
+      for (let i = tracks.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+
+        [tracks[i], tracks[j]] = [
+          tracks[j],
+          tracks[i]
+        ];
+      }
+
+      return message.reply(
+        "🔀 Antrean berhasil diacak!"
+      );
+    }
+
+    // ---------------------------------
+    // MOVE QUEUE
+    // ---------------------------------
+
+    if (command === "move") {
+      const [fromRaw, toRaw] = args.split(/\s+/);
+
+      const from = Number(fromRaw) - 1;
+      const to = Number(toRaw) - 1;
+
+      const tracks = getQueueTracks(player);
+
+      if (
+        !Number.isInteger(from) ||
+        !Number.isInteger(to) ||
+        from < 0 ||
+        to < 0 ||
+        from >= tracks.length ||
+        to >= tracks.length
+      ) {
+        return message.reply(
+          "Format: `pm!move <nomor asal> <nomor tujuan>`"
+        );
+      }
+
+      const [track] = tracks.splice(from, 1);
+
+      tracks.splice(to, 0, track);
+
+      return message.reply(
+        `↕️ **${track.info?.title || "Lagu"}** dipindahkan ke posisi ${to + 1}.`
+      );
+    }
+
+    // ---------------------------------
+    // LYRICS
+    // ---------------------------------
+
+    if (command === "lyrics") {
+      return message.reply(
+        "Fitur lirik belum tersedia karena bot ini belum terhubung ke penyedia layanan lirik."
+      );
+    }
+
+  } catch (error) {
+    console.error("PREFIX COMMAND ERROR:", error);
+
+    return message.reply(
+      "Perintah gagal dijalankan. Periksa log bot dan koneksi Lavalink."
+    ).catch(() => {});
   }
 });
 
